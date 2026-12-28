@@ -533,27 +533,53 @@ Tpsa<V,N,TYPE> operator / (const T& o1, const Tpsa<V,N,TYPE>& o2) { return o2.in
 
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> pow(const Tpsa<V,N,TYPE>& a_, const int n) {
-    if (n <= N) {
-        // simple tpsa multiplication
+    //
+    // Integer power of a truncated power series.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bugs: mixing int with unsigned int broke some exponents.
+    //   - n == 0: "n-1" wrapped around to a huge unsigned value, so the loop
+    //     ran billions of times.
+    //   - n < 0: "n - i" was computed as unsigned, giving wrong coefficients.
+    //   - n > N with a zero constant term divided by zero.
+    //
+    // Fix: compare and compute with signed integers and handle n == 0 and
+    // the zero constant term explicitly. The public API is unchanged.
+    //
+    // For n < 0 or n > N, writing a_ = a + x, we use the binomial series
+    //
+    //     (a + x)^n = a^n * sum_{i=0}^{N} binom(n,i) * (x/a)^i
+    //
+    // which requires a != 0 when n < 0.
+
+    const int order = static_cast<int>(N);
+
+    // any series to the power zero is one
+    if (n == 0) return Tpsa<V,N,TYPE>(TYPE(1));
+
+    // small positive exponent: repeated multiplication
+    if (n > 0 && n <= order) {
         Tpsa<V,N,TYPE> r(a_);
-        for(unsigned int i=0; i<n-1; i++) r *= a_;
+        for(int i=1; i<n; i++) r *= a_;
         return r;
-    } else {
-        // for more efficient computation when n >~ N,
-        // multiplication implemented as N-truncated binomial expansion
-        // a0^n*(1 + x/a0)^n, x^(N+1) = 0
-        Tpsa<V,N,TYPE> r;
-        Tpsa<V,N,TYPE> x(a_); x.c[0] = 0; x /= a_.c[0];
-        Tpsa<V,N,TYPE> p(1);
-        TYPE           f = 1; // binomial coefficient
-        for(unsigned int i=0; i<=N; i++) {
-            r += p * f;
-            f *= TYPE (n - i) / (i + 1);
-            p *= x;
-        }
-        r *= std::pow(a_.c[0], n);
-        return r;
-    };
+    }
+
+    // x^n has only terms of order >= n > N, so it truncates to zero
+    if (n > order && a_.c[0] == TYPE(0)) return Tpsa<V,N,TYPE>(TYPE(0));
+
+    // binomial series
+    Tpsa<V,N,TYPE> r;
+    Tpsa<V,N,TYPE> x(a_); x.c[0] = 0; x /= a_.c[0];
+    Tpsa<V,N,TYPE> p(1);
+    TYPE f = 1;                                   // binomial coefficient
+    for(int i=0; i<=order; i++) {
+        r += p * f;
+        f *= TYPE(n - i) / TYPE(i + 1);
+        p *= x;
+    }
+    r *= std::pow(a_.c[0], n);
+    return r;
 }
 
 template <unsigned int V, unsigned int N, typename TYPE>
