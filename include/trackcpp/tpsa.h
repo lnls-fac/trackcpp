@@ -201,7 +201,6 @@ template <unsigned int V, unsigned int N, typename TYPE> unsigned int Tpsa<V,N,T
 template <unsigned int V, unsigned int N, typename TYPE> unsigned int Tpsa<V,N,TYPE>::powers[et_osip<V,N,N>::val][V];
 
 
-
 // Implementations: CONSTRUCTORS
 // -----------------------------
 
@@ -218,7 +217,6 @@ template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE>::Tpsa(const Tpsa<V,N,TYPE>& a_)  {
     for(unsigned int i=0; i<get_size(); i++) c[i] = a_.c[i];
 }
-
 
 
 // Implementations: ALGEBRA OF CLASS ELEMENTS WITH FIELD
@@ -261,7 +259,6 @@ Tpsa<V,N,TYPE>& Tpsa<V,N,TYPE>::operator /= (const TYPE& o_) {
     for(unsigned int i=0; i<get_size(); i++) c[i] /= o_;
     return *this;
 }
-
 
 
 // Implementations: ALGEBRA OF CLASS ELEMENTS
@@ -348,7 +345,6 @@ Tpsa<V,N,TYPE>& Tpsa<V,N,TYPE>::operator /= (const Tpsa<V,N,TYPE>& o_) {
 }
 
 
-
 // Implementation: BOOLEAN OPERATORS
 // ---------------------------------
 
@@ -367,7 +363,6 @@ bool Tpsa<V,N,TYPE>::operator < (const TYPE& o_) const {
     for(unsigned int i=0; i<get_size(); i++) if (c[i] - o_ != 0) return c[i] - o_ < 0;
     return false;
 }
-
 
 template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator <= (const TYPE& o_) const {
@@ -416,7 +411,6 @@ template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator >= (const Tpsa<V,N,TYPE>& o_) const {
     return (*this - o_) >= (TYPE) 0;
 }
-
 
 
 // Implementation: AUXILIARY MEMBER FUNCTIONS
@@ -495,7 +489,6 @@ TYPE Tpsa<V,N,TYPE>::eval(const std::vector<TYPE>& val) const {
     return r;
 }
 
-// Implementation:
 // NON-MEMBER FUNCTIONS AND OPERATORS WITH ARGUMENTS OF CLASS TYPE
 // ---------------------------------------------------------------
 // NOTE: these functions are generating Stack Overflow at run-time for
@@ -512,7 +505,6 @@ Tpsa<V,N,TYPE> operator - (const T& o1, const Tpsa<V,N,TYPE>& o2) { return (-o2)
 
 template <typename T, unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> operator / (const T& o1, const Tpsa<V,N,TYPE>& o2) { return o2.inverse() * o1; }
-
 
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> pow(const Tpsa<V,N,TYPE>& a_, const int n) {
@@ -640,7 +632,6 @@ Tpsa<V,N,TYPE> sinh(const Tpsa<V,N,TYPE>& a_) {
     return sinh(a_.c[0]) * rc + cosh(a_.c[0]) * rs;
 }
 
-
 #include <math.h>
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> atan(const Tpsa<V,N,TYPE>& a_) {
@@ -693,33 +684,54 @@ Tpsa<V,N,TYPE> acos(const Tpsa<V,N,TYPE>& a_) {
     return M_PI/2 - asin(a_);
 }
 
-#include <math.h>
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> atanh(const Tpsa<V,N,TYPE>& a_) {
-    Tpsa<V,N,TYPE> r(atan(a_.c[0]));
+    //
+    // Inverse hyperbolic tangent of a truncated power series.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bug: atanh() was a copy of atan(). It used the atan recurrence
+    // (poles at z = +i and z = -i) and started from atan(a) instead of
+    // atanh(a), so it silently returned wrong coefficients.
+    // Example: for a constant term of 0.5 it returned 0.4636 (= atan(0.5))
+    // instead of 0.5493 (= atanh(0.5)).
+    //
+    // Fix: expand using d/dz atanh(z) = 1/2 * [ 1/(1 - z) + 1/(1 + z) ],
+    // whose poles are real (z = +1 and z = -1). The public API is unchanged.
+    //
+    // Writing a_ = a + x, where a is the constant term and x holds all terms of
+    // order >= 1, we use the derivative relation
+    //
+    //     d/dz atanh(z) = 1/(1 - z^2) = 1/2 * [ 1/(1 - z) + 1/(1 + z) ]
+    //
+    // Expanding both fractions around z = a and integrating term by term gives
+    //
+    //     atanh(a + x) = atanh(a) + sum_{i>=1} (u^i - w^i)/(2i) * x^i
+    //
+    // with u = 1/(1 - a) and w = -1/(1 + a).
+    // Since x^(N+1) is truncated to zero, the sum stops at i = N.
+    // The expansion requires a != +1 and a != -1.
+
+    // order-0 term: atanh of the constant part
+    Tpsa<V,N,TYPE> r(atanh(a_.c[0]));
+
+    // x is the input without its constant term; p holds x^i
     Tpsa<V,N,TYPE> x(a_); x.c[0] = 0;
     Tpsa<V,N,TYPE> p(x);
-    TYPE          q  = sqrt(1 + a_.c[0]*a_.c[0]);
-    TYPE          pq = q;
-    TYPE          c1 = 1/q;
-    TYPE          s1 = a_.c[0] * c1;
-    TYPE          ci = c1;
-    TYPE          si = s1;
-    // ArcTan function implementation based on expression
-    // D[1/(1+x^2)] = (1/2) D[1/(1+xi) + 1/(1-xi)]
-    for(int i=1; i<=N; i++) {
-        if (i&1) {
-            // odd terms
-            r += p * (i&2?-1:1)*ci/(i*pq);
-        } else {
-            // even terms
-            r += p * (i&2?-1:1)*si/(i*pq);
-        }
-        TYPE ts = s1 * ci + c1 * si;
-        ci = c1 * ci - s1 * si;
-        si = ts;
-        pq *= q;
-        p  *= x;
+
+    // bases of the two geometric sequences (poles at z = +1 and z = -1)
+    const TYPE u = TYPE(1) / (TYPE(1) - a_.c[0]);
+    const TYPE w = TYPE(-1) / (TYPE(1) + a_.c[0]);
+
+    // ui and wi hold u^i and w^i
+    TYPE ui = u, wi = w;
+
+    for(unsigned int i=1; i<=N; i++) {
+        r  += p * ((ui - wi) / TYPE(2*i));  // add the order-i term
+        ui *= u;
+        wi *= w;
+        p  *= x;                            // next power of x
     }
     return r;
 }
