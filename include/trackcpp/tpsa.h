@@ -472,22 +472,47 @@ void Tpsa<V,N,TYPE>::get_power(unsigned int idx_, unsigned int* power_) {
 
 template <unsigned int V, unsigned int N, typename TYPE>
 TYPE Tpsa<V,N,TYPE>::eval(const std::vector<TYPE>& val) const {
+    //
+    // Numerical evaluation of a truncated power series at a given point.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bug: eval() paired val[j] with power[j], but get_power() returns the
+    // exponents in reverse order (variable j is stored at power[V-1-j]), so
+    // the variables were silently swapped.
+    // Example: for V = 2 and x = Tpsa(0, 0), x.eval({2, 3}) returned 3
+    // instead of 2.
+    //
+    // Fix: raise val[j] to power[V-1-j], the same mapping used by D().
+    // The signature is unchanged, but the returned values change.
+    //
+    // The series is evaluated monomial by monomial:
+    //
+    //     eval(val) = sum_i c[i] * prod_{j=0}^{V-1} val[j]^power[V-1-j]
+    //
+    // where power[] holds the exponents of the i-th monomial.
+    // val must have exactly V elements; otherwise an error message is
+    // printed and 0 is returned.
+
     if (val.size() != V) {
         std::cerr << "Invalid vector size in Tpsa::eval!" << std::endl;
         return 0;
     }
+
     TYPE r = 0;
     unsigned int power[V];
+
     for(unsigned int i=0; i<this->get_size(); i++) {
-        TYPE mon = this->c[i];
-        this->get_power(i,power);
+        TYPE mon = this->c[i];                  // coefficient of monomial i
+        this->get_power(i,power);               // its exponents (reversed)
         for(unsigned int j=0; j<val.size(); j++) {
-            mon *= std::pow(val[j], power[j]);
+            mon *= std::pow(val[j], power[V-1-j]);
         }
-        r += mon;
+        r += mon;                               // add the monomial value
     }
     return r;
 }
+
 
 // NON-MEMBER FUNCTIONS AND OPERATORS WITH ARGUMENTS OF CLASS TYPE
 // ---------------------------------------------------------------
