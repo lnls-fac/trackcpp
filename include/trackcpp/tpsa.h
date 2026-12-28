@@ -107,6 +107,12 @@ class Tpsa {
     friend Tpsa<V,N,TYPE> tan<>   (const Tpsa<V,N,TYPE>&);
     friend Tpsa<V,N,TYPE> cosh<>  (const Tpsa<V,N,TYPE>&);
     friend Tpsa<V,N,TYPE> sinh<>  (const Tpsa<V,N,TYPE>&);
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    // The previous declarations introduced new one-parameter templates that
+    // were never defined, so asin() and acos() failed to link.
+    // "asin<>" befriends the specialization of the template declared above.
+    friend Tpsa<V,N,TYPE> asin<>  (const Tpsa<V,N,TYPE>&);
+    friend Tpsa<V,N,TYPE> acos<>  (const Tpsa<V,N,TYPE>&);
     template <typename T> friend Tpsa<V,N,T> asin (const Tpsa<V,N,T>&);
     template <typename T> friend Tpsa<V,N,T> acos (const Tpsa<V,N,T>&);
     //friend Tpsa<V,N,TYPE> asin<>  (const Tpsa<V,N,TYPE>&);
@@ -347,6 +353,26 @@ Tpsa<V,N,TYPE>& Tpsa<V,N,TYPE>::operator /= (const Tpsa<V,N,TYPE>& o_) {
 
 // Implementation: BOOLEAN OPERATORS
 // ---------------------------------
+//
+// NOTE: known inconsistency in the comparison operators.
+// Registered on 2026-12-28, pointed out by Claude Sonnet 5.6 (Anthropic).
+// Behavior intentionally left unchanged.
+//
+// These operators exist so that code written for double (e.g. passmethods
+// that interpolate numerical kickmap tables using the particle position)
+// also compiles with Tpsa. For that purpose only the constant term matters.
+//
+//  - == and != compare only the constant term.
+//  - <, <=, > and >= decide by the constant term when it differs from the
+//    other operand. On a tie, higher-order coefficients decide, so
+//    x == y and x > y can both be true.
+//  - Against a scalar o_, every coefficient is compared with o_ (not only
+//    c[0], with the others compared with zero), so tie results can be wrong.
+//  - <= and >= return false if all differences are zero (e.g. x <= x).
+//
+// Results match double comparisons whenever the constant terms differ.
+// 
+// TODO: revise these operators and their usage in kicktables!
 
 template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator == (const TYPE& o_) const {
