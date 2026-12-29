@@ -107,6 +107,12 @@ class Tpsa {
     friend Tpsa<V,N,TYPE> tan<>   (const Tpsa<V,N,TYPE>&);
     friend Tpsa<V,N,TYPE> cosh<>  (const Tpsa<V,N,TYPE>&);
     friend Tpsa<V,N,TYPE> sinh<>  (const Tpsa<V,N,TYPE>&);
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    // The previous declarations introduced new one-parameter templates that
+    // were never defined, so asin() and acos() failed to link.
+    // "asin<>" befriends the specialization of the template declared above.
+    friend Tpsa<V,N,TYPE> asin<>  (const Tpsa<V,N,TYPE>&);
+    friend Tpsa<V,N,TYPE> acos<>  (const Tpsa<V,N,TYPE>&);
     template <typename T> friend Tpsa<V,N,T> asin (const Tpsa<V,N,T>&);
     template <typename T> friend Tpsa<V,N,T> acos (const Tpsa<V,N,T>&);
     //friend Tpsa<V,N,TYPE> asin<>  (const Tpsa<V,N,TYPE>&);
@@ -201,7 +207,6 @@ template <unsigned int V, unsigned int N, typename TYPE> unsigned int Tpsa<V,N,T
 template <unsigned int V, unsigned int N, typename TYPE> unsigned int Tpsa<V,N,TYPE>::powers[et_osip<V,N,N>::val][V];
 
 
-
 // Implementations: CONSTRUCTORS
 // -----------------------------
 
@@ -218,7 +223,6 @@ template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE>::Tpsa(const Tpsa<V,N,TYPE>& a_)  {
     for(unsigned int i=0; i<get_size(); i++) c[i] = a_.c[i];
 }
-
 
 
 // Implementations: ALGEBRA OF CLASS ELEMENTS WITH FIELD
@@ -261,7 +265,6 @@ Tpsa<V,N,TYPE>& Tpsa<V,N,TYPE>::operator /= (const TYPE& o_) {
     for(unsigned int i=0; i<get_size(); i++) c[i] /= o_;
     return *this;
 }
-
 
 
 // Implementations: ALGEBRA OF CLASS ELEMENTS
@@ -348,9 +351,28 @@ Tpsa<V,N,TYPE>& Tpsa<V,N,TYPE>::operator /= (const Tpsa<V,N,TYPE>& o_) {
 }
 
 
-
 // Implementation: BOOLEAN OPERATORS
 // ---------------------------------
+//
+// NOTE: known inconsistency in the comparison operators.
+// Registered on 2026-12-28, pointed out by Claude Sonnet 5.6 (Anthropic).
+// Behavior intentionally left unchanged.
+//
+// These operators exist so that code written for double (e.g. passmethods
+// that interpolate numerical kickmap tables using the particle position)
+// also compiles with Tpsa. For that purpose only the constant term matters.
+//
+//  - == and != compare only the constant term.
+//  - <, <=, > and >= decide by the constant term when it differs from the
+//    other operand. On a tie, higher-order coefficients decide, so
+//    x == y and x > y can both be true.
+//  - Against a scalar o_, every coefficient is compared with o_ (not only
+//    c[0], with the others compared with zero), so tie results can be wrong.
+//  - <= and >= return false if all differences are zero (e.g. x <= x).
+//
+// Results match double comparisons whenever the constant terms differ.
+// 
+// TODO: revise these operators and their usage in kicktables!
 
 template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator == (const TYPE& o_) const {
@@ -367,7 +389,6 @@ bool Tpsa<V,N,TYPE>::operator < (const TYPE& o_) const {
     for(unsigned int i=0; i<get_size(); i++) if (c[i] - o_ != 0) return c[i] - o_ < 0;
     return false;
 }
-
 
 template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator <= (const TYPE& o_) const {
@@ -416,7 +437,6 @@ template <unsigned int V, unsigned int N, typename TYPE>
 bool Tpsa<V,N,TYPE>::operator >= (const Tpsa<V,N,TYPE>& o_) const {
     return (*this - o_) >= (TYPE) 0;
 }
-
 
 
 // Implementation: AUXILIARY MEMBER FUNCTIONS
@@ -478,24 +498,48 @@ void Tpsa<V,N,TYPE>::get_power(unsigned int idx_, unsigned int* power_) {
 
 template <unsigned int V, unsigned int N, typename TYPE>
 TYPE Tpsa<V,N,TYPE>::eval(const std::vector<TYPE>& val) const {
+    //
+    // Numerical evaluation of a truncated power series at a given point.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bug: eval() paired val[j] with power[j], but get_power() returns the
+    // exponents in reverse order (variable j is stored at power[V-1-j]), so
+    // the variables were silently swapped.
+    // Example: for V = 2 and x = Tpsa(0, 0), x.eval({2, 3}) returned 3
+    // instead of 2.
+    //
+    // Fix: raise val[j] to power[V-1-j], the same mapping used by D().
+    // The signature is unchanged, but the returned values change.
+    //
+    // The series is evaluated monomial by monomial:
+    //
+    //     eval(val) = sum_i c[i] * prod_{j=0}^{V-1} val[j]^power[V-1-j]
+    //
+    // where power[] holds the exponents of the i-th monomial.
+    // val must have exactly V elements; otherwise an error message is
+    // printed and 0 is returned.
+
     if (val.size() != V) {
         std::cerr << "Invalid vector size in Tpsa::eval!" << std::endl;
         return 0;
     }
+
     TYPE r = 0;
     unsigned int power[V];
+
     for(unsigned int i=0; i<this->get_size(); i++) {
-        TYPE mon = this->c[i];
-        this->get_power(i,power);
+        TYPE mon = this->c[i];                  // coefficient of monomial i
+        this->get_power(i,power);               // its exponents (reversed)
         for(unsigned int j=0; j<val.size(); j++) {
-            mon *= std::pow(val[j], power[j]);
+            mon *= std::pow(val[j], power[V-1-j]);
         }
-        r += mon;
+        r += mon;                               // add the monomial value
     }
     return r;
 }
 
-// Implementation:
+
 // NON-MEMBER FUNCTIONS AND OPERATORS WITH ARGUMENTS OF CLASS TYPE
 // ---------------------------------------------------------------
 // NOTE: these functions are generating Stack Overflow at run-time for
@@ -513,30 +557,55 @@ Tpsa<V,N,TYPE> operator - (const T& o1, const Tpsa<V,N,TYPE>& o2) { return (-o2)
 template <typename T, unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> operator / (const T& o1, const Tpsa<V,N,TYPE>& o2) { return o2.inverse() * o1; }
 
-
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> pow(const Tpsa<V,N,TYPE>& a_, const int n) {
-    if (n <= N) {
-        // simple tpsa multiplication
+    //
+    // Integer power of a truncated power series.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bugs: mixing int with unsigned int broke some exponents.
+    //   - n == 0: "n-1" wrapped around to a huge unsigned value, so the loop
+    //     ran billions of times.
+    //   - n < 0: "n - i" was computed as unsigned, giving wrong coefficients.
+    //   - n > N with a zero constant term divided by zero.
+    //
+    // Fix: compare and compute with signed integers and handle n == 0 and
+    // the zero constant term explicitly. The public API is unchanged.
+    //
+    // For n < 0 or n > N, writing a_ = a + x, we use the binomial series
+    //
+    //     (a + x)^n = a^n * sum_{i=0}^{N} binom(n,i) * (x/a)^i
+    //
+    // which requires a != 0 when n < 0.
+
+    const int order = static_cast<int>(N);
+
+    // any series to the power zero is one
+    if (n == 0) return Tpsa<V,N,TYPE>(TYPE(1));
+
+    // small positive exponent: repeated multiplication
+    if (n > 0 && n <= order) {
         Tpsa<V,N,TYPE> r(a_);
-        for(unsigned int i=0; i<n-1; i++) r *= a_;
+        for(int i=1; i<n; i++) r *= a_;
         return r;
-    } else {
-        // for more efficient computation when n >~ N,
-        // multiplication implemented as N-truncated binomial expansion
-        // a0^n*(1 + x/a0)^n, x^(N+1) = 0
-        Tpsa<V,N,TYPE> r;
-        Tpsa<V,N,TYPE> x(a_); x.c[0] = 0; x /= a_.c[0];
-        Tpsa<V,N,TYPE> p(1);
-        TYPE           f = 1; // binomial coefficient
-        for(unsigned int i=0; i<=N; i++) {
-            r += p * f;
-            f *= TYPE (n - i) / (i + 1);
-            p *= x;
-        }
-        r *= std::pow(a_.c[0], n);
-        return r;
-    };
+    }
+
+    // x^n has only terms of order >= n > N, so it truncates to zero
+    if (n > order && a_.c[0] == TYPE(0)) return Tpsa<V,N,TYPE>(TYPE(0));
+
+    // binomial series
+    Tpsa<V,N,TYPE> r;
+    Tpsa<V,N,TYPE> x(a_); x.c[0] = 0; x /= a_.c[0];
+    Tpsa<V,N,TYPE> p(1);
+    TYPE f = 1;                                   // binomial coefficient
+    for(int i=0; i<=order; i++) {
+        r += p * f;
+        f *= TYPE(n - i) / TYPE(i + 1);
+        p *= x;
+    }
+    r *= std::pow(a_.c[0], n);
+    return r;
 }
 
 template <unsigned int V, unsigned int N, typename TYPE>
@@ -640,7 +709,6 @@ Tpsa<V,N,TYPE> sinh(const Tpsa<V,N,TYPE>& a_) {
     return sinh(a_.c[0]) * rc + cosh(a_.c[0]) * rs;
 }
 
-
 #include <math.h>
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> atan(const Tpsa<V,N,TYPE>& a_) {
@@ -693,33 +761,54 @@ Tpsa<V,N,TYPE> acos(const Tpsa<V,N,TYPE>& a_) {
     return M_PI/2 - asin(a_);
 }
 
-#include <math.h>
 template <unsigned int V, unsigned int N, typename TYPE>
 Tpsa<V,N,TYPE> atanh(const Tpsa<V,N,TYPE>& a_) {
-    Tpsa<V,N,TYPE> r(atan(a_.c[0]));
+    //
+    // Inverse hyperbolic tangent of a truncated power series.
+    //
+    // Bug fix (2026-12-28), suggested by Claude Sonnet 5.6 (Anthropic).
+    //
+    // Bug: atanh() was a copy of atan(). It used the atan recurrence
+    // (poles at z = +i and z = -i) and started from atan(a) instead of
+    // atanh(a), so it silently returned wrong coefficients.
+    // Example: for a constant term of 0.5 it returned 0.4636 (= atan(0.5))
+    // instead of 0.5493 (= atanh(0.5)).
+    //
+    // Fix: expand using d/dz atanh(z) = 1/2 * [ 1/(1 - z) + 1/(1 + z) ],
+    // whose poles are real (z = +1 and z = -1). The public API is unchanged.
+    //
+    // Writing a_ = a + x, where a is the constant term and x holds all terms of
+    // order >= 1, we use the derivative relation
+    //
+    //     d/dz atanh(z) = 1/(1 - z^2) = 1/2 * [ 1/(1 - z) + 1/(1 + z) ]
+    //
+    // Expanding both fractions around z = a and integrating term by term gives
+    //
+    //     atanh(a + x) = atanh(a) + sum_{i>=1} (u^i - w^i)/(2i) * x^i
+    //
+    // with u = 1/(1 - a) and w = -1/(1 + a).
+    // Since x^(N+1) is truncated to zero, the sum stops at i = N.
+    // The expansion requires a != +1 and a != -1.
+
+    // order-0 term: atanh of the constant part
+    Tpsa<V,N,TYPE> r(atanh(a_.c[0]));
+
+    // x is the input without its constant term; p holds x^i
     Tpsa<V,N,TYPE> x(a_); x.c[0] = 0;
     Tpsa<V,N,TYPE> p(x);
-    TYPE          q  = sqrt(1 + a_.c[0]*a_.c[0]);
-    TYPE          pq = q;
-    TYPE          c1 = 1/q;
-    TYPE          s1 = a_.c[0] * c1;
-    TYPE          ci = c1;
-    TYPE          si = s1;
-    // ArcTan function implementation based on expression
-    // D[1/(1+x^2)] = (1/2) D[1/(1+xi) + 1/(1-xi)]
-    for(int i=1; i<=N; i++) {
-        if (i&1) {
-            // odd terms
-            r += p * (i&2?-1:1)*ci/(i*pq);
-        } else {
-            // even terms
-            r += p * (i&2?-1:1)*si/(i*pq);
-        }
-        TYPE ts = s1 * ci + c1 * si;
-        ci = c1 * ci - s1 * si;
-        si = ts;
-        pq *= q;
-        p  *= x;
+
+    // bases of the two geometric sequences (poles at z = +1 and z = -1)
+    const TYPE u = TYPE(1) / (TYPE(1) - a_.c[0]);
+    const TYPE w = TYPE(-1) / (TYPE(1) + a_.c[0]);
+
+    // ui and wi hold u^i and w^i
+    TYPE ui = u, wi = w;
+
+    for(unsigned int i=1; i<=N; i++) {
+        r  += p * ((ui - wi) / TYPE(2*i));  // add the order-i term
+        ui *= u;
+        wi *= w;
+        p  *= x;                            // next power of x
     }
     return r;
 }
